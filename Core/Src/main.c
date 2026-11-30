@@ -36,7 +36,7 @@
 /* USER CODE BEGIN PD */
 // WIFI_TEST 1: Wi-Fi test. The blue button switches RX/TX, a dummy sound is sent in TX and stats print every second.
 // WIFI_TEST 0: the real walkie-talkie. The blue button switches RX/TX, sound comes from the mic (mic_frame) and goes to the speaker (audio_play_frame).
-#define WIFI_TEST 1
+#define WIFI_TEST 0
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -84,7 +84,8 @@ _Alignas(4) static uint16_t playback_dma[PLAYBACK_DMA_SAMPLES];
 
 #define PLAYBACK_QUEUE_FRAMES 4U
 #define DAC_MIDPOINT 2048U
-#define PLAYBACK_VOLUME_PERCENT 100
+/* Playback volume: 0 = muted, 100 = full original amplitude. */
+static volatile uint32_t playback_volume_percent = 100U;
 
 static int16_t playback_queue[PLAYBACK_QUEUE_FRAMES][PLAYBACK_HALF_SAMPLES];
 static volatile uint32_t playback_write;
@@ -113,6 +114,26 @@ static void log_uart(const char *s)
   HAL_UART_Transmit(&huart1, (uint8_t *)s, strlen(s), 100);
 }
 
+void audio_set_volume(int32_t percent)
+{
+    /* Clamp the requested volume to the allowed range. */
+    if (percent < 0)
+    {
+        percent = 0;
+    }
+    else if (percent > 100)
+    {
+        percent = 100;
+    }
+
+    playback_volume_percent = (uint32_t)percent;
+}
+
+uint32_t audio_get_volume(void)
+{
+    return playback_volume_percent;
+}
+
 void audio_play_frame(const int16_t *frame)
 {
     uint32_t write = playback_write;
@@ -132,28 +153,90 @@ void audio_play_frame(const int16_t *frame)
     playback_write = next;
 }
 
+void audio_update_tilt_volume(float pitch_deg)
+{
+    static uint8_t armed = 0;
+    static uint8_t neutral_tracking = 0;
+    static uint32_t neutral_since = 0;
+    static int32_t pending_change = 0;
+
+    uint32_t now = HAL_GetTick();
+
+    /* Neutral position: within 8 degrees of level. */
+    if (pitch_deg >= -8.0f && pitch_deg <= 8.0f)
+    {
+        if (!neutral_tracking)
+        {
+            neutral_tracking = 1;
+            neutral_since = now;
+        }
+
+        /* Require 150 ms in neutral before completing a gesture. */
+        if ((uint32_t)(now - neutral_since) >= 150U)
+        {
+            if (pending_change != 0)
+            {
+                audio_set_volume(
+                    (int32_t)audio_get_volume() + pending_change
+                );
+
+                pending_change = 0;
+            }
+
+            armed = 1;
+        }
+    }
+    else
+    {
+        neutral_tracking = 0;
+
+        /* Record one gesture, then wait for a return to neutral. */
+        if (armed && pitch_deg >= 25.0f)
+        {
+            pending_change = 10;
+            armed = 0;
+        }
+        else if (armed && pitch_deg <= -25.0f)
+        {
+            pending_change = -10;
+            armed = 0;
+        }
+    }
+}
+
 static void FillPlaybackHalf(uint16_t *destination)
 {
     uint32_t read = playback_read;
 
+    /* Use one volume setting for this entire 160-sample block. */
+    int32_t volume = (int32_t)playback_volume_percent;
+
+    /* No received audio available: output the DAC midpoint. */
     if (read == playback_write)
     {
         for (uint32_t i = 0; i < PLAYBACK_HALF_SAMPLES; i++)
         {
             destination[i] = DAC_MIDPOINT;
         }
+
         return;
     }
 
     __DMB();
+
     for (uint32_t i = 0; i < PLAYBACK_HALF_SAMPLES; i++)
     {
-    	int32_t sample = playback_queue[read][i];
-    	int32_t scaled = (sample * PLAYBACK_VOLUME_PERCENT) / 100;
-    	destination[i] = (uint16_t)((scaled + 32768) / 16);
+        int32_t sample = playback_queue[read][i];
+
+        /* Scale the signed audio before adding the DAC offset. */
+        int32_t scaled = (sample * volume) / 100;
+
+        /* Convert signed 16-bit audio to unsigned 12-bit DAC data. */
+        destination[i] = (uint16_t)((scaled + 32768) / 16);
     }
 
     __DMB();
+
     playback_read = (read + 1U) % PLAYBACK_QUEUE_FRAMES;
 }
 

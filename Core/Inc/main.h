@@ -53,7 +53,9 @@ extern "C" {
 void Error_Handler(void);
 
 /* USER CODE BEGIN EFP */
-
+void audio_set_volume(int32_t percent);
+uint32_t audio_get_volume(void);
+void audio_update_tilt_volume(float pitch_deg);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
