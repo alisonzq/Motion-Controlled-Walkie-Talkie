@@ -25,6 +25,8 @@
 #include <string.h>
 #include "wifi.h"        /* SPI_WIFI_ISR() for the PE1 interrupt */
 #include "wifi_link.h"   /* audio link between the boards: wifi_link_init, _send_frame, _poll, ... */
+#include "orientation.h"
+#include <stdbool.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -103,6 +105,15 @@ static AudioEffect active_effect = AUDIO_EFFECT_NORMAL;
 static int16_t echo_delay[ECHO_DELAY_SAMPLES];
 static uint32_t echo_position = 0;
 static uint32_t robot_position = 0;
+
+static IMUData_t imu_raw;
+static IMUData_t imu_cal;
+
+static IMUCalibration_t calibration = {0};
+static OrientationEKF_t ekf;
+static EulerAngles_t angles;
+
+static uint32_t imu_last_update;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -499,6 +510,43 @@ int main(void)
 #else
   log_uart("Ready: press the blue button to talk, press again to listen\r\n");
 #endif
+
+  	calibration.gyroscope_bias[0] = 210.839996f;
+    calibration.gyroscope_bias[1] = -693.48999f;
+    calibration.gyroscope_bias[2] = 777.070007f;
+
+    calibration.accelerometer_bias[0] = -5.921f;
+    calibration.accelerometer_bias[1] = -18.448f;
+    calibration.accelerometer_bias[2] = 15.2799997f;
+
+    calibration.accelerometer_scale[0] = 1.0f;
+    calibration.accelerometer_scale[1] = 1.0f;
+    calibration.accelerometer_scale[2] = 1.0f;
+
+    calibration.magnetometer_bias[0] = 149.5f;
+    calibration.magnetometer_bias[1] = 2.0f;
+    calibration.magnetometer_bias[2] = 17.5f;
+
+    calibration.magnetometer_scale[0] = 1.024055f;
+    calibration.magnetometer_scale[1] = 1.00449443f;
+    calibration.magnetometer_scale[2] = 0.9727965f;
+
+    if (IMU_Init() != 0) {
+        Error_Handler();
+    }
+
+    // Read initial sensor values
+    IMU_Read(&imu_raw);
+
+    IMU_ApplyGyroCalibration(&imu_raw, &calibration, &imu_cal);
+
+    // Initialize EKF
+    if (OrientationEKF_Init(&ekf, &imu_cal) != 0)
+    {
+        Error_Handler();
+    }
+
+    imu_last_update = HAL_GetTick();
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -554,6 +602,23 @@ int main(void)
       last_report += 1000;
     }
 #endif
+
+    uint32_t imu_now = HAL_GetTick();
+
+	// Update orientation approximately every 10 ms
+	if ((uint32_t)(imu_now - imu_last_update) >= 10U) {
+		float dt = (float)(imu_now - imu_last_update) / 1000.0f;
+
+		imu_last_update = imu_now;
+
+		IMU_Read(&imu_raw);
+
+		IMU_ApplyCalibration(&imu_raw, &calibration, &imu_cal);
+
+		uint8_t status = OrientationEKF_Update(&ekf, &imu_cal, dt);
+
+		angles = OrientationEKF_GetEuler(&ekf);
+	  }
   }
   /* USER CODE END 3 */
 }
