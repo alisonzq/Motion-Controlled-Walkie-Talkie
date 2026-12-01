@@ -36,9 +36,6 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-// WIFI_TEST 1: Wi-Fi test. The blue button switches RX/TX, a dummy sound is sent in TX and stats print every second.
-// WIFI_TEST 0: the real walkie-talkie. The blue button switches RX/TX, sound comes from the mic (mic_frame) and goes to the speaker (audio_play_frame).
-#define WIFI_TEST 0
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -502,20 +499,10 @@ int main(void)
 
   WifiLinkMode want = WIFI_LINK_MODE_RX; // the mode we should be in
   uint32_t retry_at = HAL_GetTick(); // when to retry a mode switch that failed
-  uint32_t switch_fails = 0; // mode switches that failed in a row
-  uint32_t send_fails = 0;   // frames that failed to send in a row
 
-#if WIFI_TEST
-  uint32_t last_frame = HAL_GetTick();
-  uint32_t last_report = HAL_GetTick();
+  uint32_t last_report = HAL_GetTick(); // stats line once per second
   WifiLinkStats st, prev = {0};
-  for (int i = 0; i < WIFI_LINK_FRAME_SAMPLES; i++) {
-    mic_frame[i] = (int16_t)(i * 100); // dummy sound: a ramp
-  }
-  log_uart("WIFI_TEST: press the blue button to switch RX/TX (dummy sound in TX)\r\n");
-#else
   log_uart("Ready: press the blue button to talk, press again to listen\r\n");
-#endif
 
   	calibration.gyroscope_bias[0] = 210.839996f;
     calibration.gyroscope_bias[1] = -693.48999f;
@@ -569,53 +556,23 @@ int main(void)
       wl = wifi_link_set_mode(want);
       if (wl == WIFI_LINK_OK) {
         snprintf(msg, sizeof msg, "---- %s (switch took %lu ms) ----\r\n", want == WIFI_LINK_MODE_TX ? "TX: talking" : "RX: listening", HAL_GetTick() - t0);
-        switch_fails = 0;
-        send_fails = 0;
       } else {
         snprintf(msg, sizeof msg, "switch to %s failed (step %d): %.40s\r\n", want == WIFI_LINK_MODE_TX ? "TX" : "RX", (int)wl, wifi_link_last_error());
         retry_at = HAL_GetTick() + 1000; // the module refused: try again in 1 s
-        switch_fails++;
       }
       log_uart(msg);
     }
-
-    //recovery: the module stopped answering (3 failed switches, or 0.5 s of failed sends).
-    // Reset it and rejoin the hotspot, comes back in RX.
-    if (switch_fails >= 3 || send_fails >= 25) {
-      log_uart("Wi-Fi module stuck: resetting it...\r\n");
-      wl = wifi_link_init();
-      if (wl == WIFI_LINK_OK) {
-        log_uart("Wi-Fi recovered\r\n");
-        switch_fails = 0;
-        send_fails = 0;
-        retry_at = HAL_GetTick();
-      } else {
-        snprintf(msg, sizeof msg, "Wi-Fi reset failed (step %d): %.40s\r\n", (int)wl, wifi_link_last_error());
-        log_uart(msg);
-        switch_fails = 3; // keep trying, but not faster than every 2 s
-        HAL_Delay(2000);
-      }
-    }
-
-#if WIFI_TEST
-    //pretend to be the mic, one dummy frame every 20 ms
-    if (HAL_GetTick() - last_frame >= 20) {
-      last_frame = (HAL_GetTick() - last_frame > 100) ? HAL_GetTick() : last_frame + 20; // steady 50/s, no burst after a stall
-      mic_frame_ready = 1;
-    }
-#endif
 
     // 2. move the audio
     if (wifi_link_get_mode() == WIFI_LINK_MODE_TX) {
       if (mic_frame_ready) {
         mic_frame_ready = 0;
-        send_fails = wifi_link_send_frame(mic_frame) ? 0 : send_fails + 1;
+        wifi_link_send_frame(mic_frame);
       }
     } else if (wifi_link_poll(rx_frame, 5)) { // 1 = a frame arrived
       audio_play_frame(rx_frame);
     }
 
-#if WIFI_TEST
     //stats once per second
     if (HAL_GetTick() - last_report >= 1000) {
       int tx = (wifi_link_get_mode() == WIFI_LINK_MODE_TX);
@@ -628,7 +585,6 @@ int main(void)
       prev = st;
       last_report += 1000;
     }
-#endif
 
     uint32_t imu_now = HAL_GetTick();
 
