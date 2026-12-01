@@ -102,11 +102,6 @@ static WifiLinkStatus close_rx(void)
 // Start the module, join the hotspot and start in RX mode. Call once at startup.
 WifiLinkStatus wifi_link_init(void)
 {
-  // also used to recover a stuck module: forget the sockets of the previous session
-  tx_open = 0;
-  rx_open = 0;
-  rx_expected = -1;
-
   if (WIFI_Init() != WIFI_STATUS_OK) { // resets the module
     return WIFI_LINK_ERR_INIT;
   }
