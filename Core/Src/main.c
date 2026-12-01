@@ -36,7 +36,7 @@
 /* USER CODE BEGIN PD */
 // WIFI_TEST 1: Wi-Fi test. The blue button switches RX/TX, a dummy sound is sent in TX and stats print every second.
 // WIFI_TEST 0: the real walkie-talkie. The blue button switches RX/TX, sound comes from the mic (mic_frame) and goes to the speaker (audio_play_frame).
-#define WIFI_TEST 1
+#define WIFI_TEST 0
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -571,6 +571,12 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
   }
   else if (GPIO_Pin == GPIO_PIN_13) /* PC13: blue push-button */
   {
+
+	  	static uint32_t last_press = 0;
+	  	if (HAL_GetTick() - last_press < 200) {
+	  		return;
+	  	}
+	  	last_press = HAL_GetTick();
 		HAL_GPIO_TogglePin(led_GPIO_Port, led_Pin);
 		switch(state){
 		case RECEIVING:
