@@ -36,7 +36,12 @@ extern "C" {
 
 /* Exported types ------------------------------------------------------------*/
 /* USER CODE BEGIN ET */
-
+typedef enum
+{
+    AUDIO_EFFECT_NORMAL = 0,
+    AUDIO_EFFECT_ROBOT,
+    AUDIO_EFFECT_ECHO
+} AudioEffect;
 /* USER CODE END ET */
 
 /* Exported constants --------------------------------------------------------*/
@@ -56,6 +61,10 @@ void Error_Handler(void);
 void audio_set_volume(int32_t percent);
 uint32_t audio_get_volume(void);
 void audio_update_tilt_volume(float pitch_deg);
+void audio_set_effect(AudioEffect effect);
+AudioEffect audio_get_effect(void);
+void audio_cycle_effect(void);
+void audio_update_air_tap(uint32_t distance_mm, uint8_t valid);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/

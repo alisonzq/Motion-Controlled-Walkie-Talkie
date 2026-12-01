@@ -91,6 +91,18 @@ static int16_t playback_queue[PLAYBACK_QUEUE_FRAMES][PLAYBACK_HALF_SAMPLES];
 static volatile uint32_t playback_write;
 static volatile uint32_t playback_read;
 
+/* 1200 samples at 8 kHz = 150 ms. */
+#define ECHO_DELAY_SAMPLES 1200U
+
+/* Change polarity every 40 samples: 100 Hz modulation at 8 kHz. */
+#define ROBOT_HALF_PERIOD_SAMPLES 40U
+
+static volatile AudioEffect selected_effect = AUDIO_EFFECT_NORMAL;
+static AudioEffect active_effect = AUDIO_EFFECT_NORMAL;
+
+static int16_t echo_delay[ECHO_DELAY_SAMPLES];
+static uint32_t echo_position = 0;
+static uint32_t robot_position = 0;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -132,6 +144,39 @@ void audio_set_volume(int32_t percent)
 uint32_t audio_get_volume(void)
 {
     return playback_volume_percent;
+}
+
+void audio_set_effect(AudioEffect effect)
+{
+    if (effect == AUDIO_EFFECT_NORMAL ||
+        effect == AUDIO_EFFECT_ROBOT ||
+        effect == AUDIO_EFFECT_ECHO)
+    {
+        selected_effect = effect;
+    }
+}
+
+AudioEffect audio_get_effect(void)
+{
+    return selected_effect;
+}
+
+void audio_cycle_effect(void)
+{
+    switch (audio_get_effect())
+    {
+        case AUDIO_EFFECT_NORMAL:
+            audio_set_effect(AUDIO_EFFECT_ROBOT);
+            break;
+
+        case AUDIO_EFFECT_ROBOT:
+            audio_set_effect(AUDIO_EFFECT_ECHO);
+            break;
+
+        default:
+            audio_set_effect(AUDIO_EFFECT_NORMAL);
+            break;
+    }
 }
 
 void audio_play_frame(const int16_t *frame)
@@ -204,40 +249,152 @@ void audio_update_tilt_volume(float pitch_deg)
     }
 }
 
+void audio_update_air_tap(uint32_t distance_mm, uint8_t valid)
+{
+    /* 0: wait for clear space
+       1: ready for a hand
+       2: wait for the hand to leave */
+    static uint8_t tap_state = 0;
+
+    static uint32_t entered_at = 0;
+    static uint32_t last_update = 0;
+
+    uint32_t now = HAL_GetTick();
+
+    /* Cancel a gesture after an invalid reading or a long gap. */
+    if (!valid || (uint32_t)(now - last_update) > 500U)
+    {
+        tap_state = 0;
+    }
+
+    last_update = now;
+
+    if (!valid)
+    {
+        return;
+    }
+
+    if (tap_state == 0)
+    {
+        /* Require clear space before accepting a new gesture. */
+        if (distance_mm >= 180U)
+        {
+            tap_state = 1;
+        }
+    }
+    else if (tap_state == 1)
+    {
+        /* Hand enters within 10 cm. */
+        if (distance_mm <= 100U)
+        {
+            entered_at = now;
+            tap_state = 2;
+        }
+    }
+    else
+    {
+        uint32_t elapsed = now - entered_at;
+
+        if (elapsed > 600U)
+        {
+            /* Holding a hand nearby does not count as a quick tap. */
+            tap_state = 0;
+        }
+        else if (distance_mm >= 180U)
+        {
+            /* Hand leaves within the accepted gesture duration. */
+            if (elapsed >= 40U)
+            {
+                audio_cycle_effect();
+            }
+
+            tap_state = 0;
+        }
+    }
+}
 static void FillPlaybackHalf(uint16_t *destination)
 {
     uint32_t read = playback_read;
+    uint8_t have_frame = (read != playback_write);
 
-    /* Use one volume setting for this entire 160-sample block. */
+    /* Keep the same settings throughout this audio block. */
     int32_t volume = (int32_t)playback_volume_percent;
+    AudioEffect effect = selected_effect;
 
-    /* No received audio available: output the DAC midpoint. */
-    if (read == playback_write)
+    /* Reset effect history when changing modes. */
+    if (effect != active_effect)
     {
-        for (uint32_t i = 0; i < PLAYBACK_HALF_SAMPLES; i++)
-        {
-            destination[i] = DAC_MIDPOINT;
-        }
-
-        return;
+        memset(echo_delay, 0, sizeof echo_delay);
+        echo_position = 0;
+        robot_position = 0;
+        active_effect = effect;
     }
 
     __DMB();
 
     for (uint32_t i = 0; i < PLAYBACK_HALF_SAMPLES; i++)
     {
-        int32_t sample = playback_queue[read][i];
+        /* Missing frame: feed silence through the effect. */
+        int32_t input = have_frame ? playback_queue[read][i] : 0;
+        int32_t output = input;
 
-        /* Scale the signed audio before adding the DAC offset. */
-        int32_t scaled = (sample * volume) / 100;
+        if (effect == AUDIO_EFFECT_ROBOT)
+        {
+            /* Multiply the voice by a 100 Hz square wave. */
+            if (robot_position >= ROBOT_HALF_PERIOD_SAMPLES)
+            {
+                output = -input;
+            }
 
-        /* Convert signed 16-bit audio to unsigned 12-bit DAC data. */
+            robot_position++;
+
+            if (robot_position >= 2U * ROBOT_HALF_PERIOD_SAMPLES)
+            {
+                robot_position = 0;
+            }
+        }
+        else if (effect == AUDIO_EFFECT_ECHO)
+        {
+            int32_t delayed = echo_delay[echo_position];
+
+            /* Store the original input for the next delay cycle. */
+            echo_delay[echo_position] = (int16_t)input;
+
+            echo_position++;
+
+            if (echo_position >= ECHO_DELAY_SAMPLES)
+            {
+                echo_position = 0;
+            }
+
+            /* Mix current voice and a quieter delayed copy.
+               Divide by 7 to keep the result within range. */
+            output = (5 * input + 2 * delayed) / 7;
+        }
+
+        /* Keep the result within signed 16-bit limits. */
+        if (output > 32767)
+        {
+            output = 32767;
+        }
+        else if (output < -32768)
+        {
+            output = -32768;
+        }
+
+        /* Apply your existing playback volume. */
+        int32_t scaled = (output * volume) / 100;
+
+        /* Convert signed audio to unsigned 12-bit DAC data. */
         destination[i] = (uint16_t)((scaled + 32768) / 16);
     }
 
-    __DMB();
-
-    playback_read = (read + 1U) % PLAYBACK_QUEUE_FRAMES;
+    /* Only consume a queue entry if one was available. */
+    if (have_frame)
+    {
+        __DMB();
+        playback_read = (read + 1U) % PLAYBACK_QUEUE_FRAMES;
+    }
 }
 
 void HAL_DAC_ConvHalfCpltCallbackCh1(DAC_HandleTypeDef *hdac)
