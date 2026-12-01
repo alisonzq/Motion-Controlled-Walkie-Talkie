@@ -45,6 +45,7 @@ typedef struct {
   uint32_t bad; // packets of the wrong size or format
   uint32_t restarts; // times the other board restarted (sequence jumped back)
   uint32_t flushed; // old packets thrown away when switching to RX
+  uint32_t overheard; // packets that arrived while we were sending (both boards in TX)
 } WifiLinkStats;
 
 WifiLinkStatus wifi_link_init(void);

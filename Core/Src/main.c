@@ -487,6 +487,8 @@ int main(void)
 
   WifiLinkMode want = WIFI_LINK_MODE_RX; // the mode we should be in
   uint32_t retry_at = HAL_GetTick(); // when to retry a mode switch that failed
+  uint32_t switch_fails = 0; // mode switches that failed in a row
+  uint32_t send_fails = 0;   // frames that failed to send in a row
 
 #if WIFI_TEST
   uint32_t last_frame = HAL_GetTick();
@@ -515,11 +517,32 @@ int main(void)
       wl = wifi_link_set_mode(want);
       if (wl == WIFI_LINK_OK) {
         snprintf(msg, sizeof msg, "---- %s (switch took %lu ms) ----\r\n", want == WIFI_LINK_MODE_TX ? "TX: talking" : "RX: listening", HAL_GetTick() - t0);
+        switch_fails = 0;
+        send_fails = 0;
       } else {
         snprintf(msg, sizeof msg, "switch to %s failed (step %d): %.40s\r\n", want == WIFI_LINK_MODE_TX ? "TX" : "RX", (int)wl, wifi_link_last_error());
         retry_at = HAL_GetTick() + 1000; // the module refused: try again in 1 s
+        switch_fails++;
       }
       log_uart(msg);
+    }
+
+    //recovery: the module stopped answering (3 failed switches, or 0.5 s of failed sends).
+    // Reset it and rejoin the hotspot, comes back in RX.
+    if (switch_fails >= 3 || send_fails >= 25) {
+      log_uart("Wi-Fi module stuck: resetting it...\r\n");
+      wl = wifi_link_init();
+      if (wl == WIFI_LINK_OK) {
+        log_uart("Wi-Fi recovered\r\n");
+        switch_fails = 0;
+        send_fails = 0;
+        retry_at = HAL_GetTick();
+      } else {
+        snprintf(msg, sizeof msg, "Wi-Fi reset failed (step %d): %.40s\r\n", (int)wl, wifi_link_last_error());
+        log_uart(msg);
+        switch_fails = 3; // keep trying, but not faster than every 2 s
+        HAL_Delay(2000);
+      }
     }
 
 #if WIFI_TEST
@@ -534,7 +557,7 @@ int main(void)
     if (wifi_link_get_mode() == WIFI_LINK_MODE_TX) {
       if (mic_frame_ready) {
         mic_frame_ready = 0;
-        wifi_link_send_frame(mic_frame);
+        send_fails = wifi_link_send_frame(mic_frame) ? 0 : send_fails + 1;
       }
     } else if (wifi_link_poll(rx_frame, 5)) { // 1 = a frame arrived
       audio_play_frame(rx_frame);
@@ -545,10 +568,10 @@ int main(void)
     if (HAL_GetTick() - last_report >= 1000) {
       int tx = (wifi_link_get_mode() == WIFI_LINK_MODE_TX);
       wifi_link_get_stats(&st);
-      snprintf(msg, sizeof msg, "%s %lu/s  sent %lu (err %lu)  rx %lu  lost %lu  bad %lu  flushed %lu\r\n",
+      snprintf(msg, sizeof msg, "%s %lu/s  sent %lu (err %lu)  rx %lu  lost %lu  bad %lu  flushed %lu  overheard %lu\r\n",
                tx ? "TX" : "RX",
                tx ? st.sent - prev.sent : st.received - prev.received,
-               st.sent, st.send_errors, st.received, st.lost, st.bad, st.flushed);
+               st.sent, st.send_errors, st.received, st.lost, st.bad, st.flushed, st.overheard);
       log_uart(msg);
       prev = st;
       last_report += 1000;
