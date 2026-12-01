@@ -102,6 +102,10 @@ static volatile uint32_t playback_read;
 static volatile AudioEffect selected_effect = AUDIO_EFFECT_NORMAL;
 static AudioEffect active_effect = AUDIO_EFFECT_NORMAL;
 
+static uint32_t distance_mm;
+static uint8_t distance_valid;
+static float pitch_deg;
+
 static int16_t echo_delay[ECHO_DELAY_SAMPLES];
 static uint32_t echo_position = 0;
 static uint32_t robot_position = 0;
@@ -618,6 +622,11 @@ int main(void)
 		uint8_t status = OrientationEKF_Update(&ekf, &imu_cal, dt);
 
 		angles = OrientationEKF_GetEuler(&ekf);
+
+		pitch_deg = angles.pitch;
+
+		audio_update_tilt_volume(pitch_deg);
+		audio_update_air_tap(distance_mm, distance_valid);
 	  }
   }
   /* USER CODE END 3 */
