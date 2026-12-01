@@ -102,6 +102,11 @@ static WifiLinkStatus close_rx(void)
 // Start the module, join the hotspot and start in RX mode. Call once at startup.
 WifiLinkStatus wifi_link_init(void)
 {
+  // also used to recover a stuck module: forget the sockets of the previous session
+  tx_open = 0;
+  rx_open = 0;
+  rx_expected = -1;
+
   if (WIFI_Init() != WIFI_STATUS_OK) { // resets the module
     return WIFI_LINK_ERR_INIT;
   }
@@ -175,6 +180,17 @@ int wifi_link_send_frame(const int16_t *samples)
     return 0;
   }
   stats.sent++;
+
+  //drain what arrived in receive socket to prevent overflow if both boards are transmitting.
+  if (rx_open) {
+    uint16_t rx_len;
+    for (int i = 0; i < 2; i++) {
+      if (WIFI_ReceiveData(WIFI_LINK_RX_SOCKET, (uint8_t *)&rx_pkt, sizeof rx_pkt, &rx_len, 1) != WIFI_STATUS_OK || rx_len == 0) {
+        break;
+      }
+      stats.overheard++;
+    }
+  }
   return 1;
 }
 
