@@ -27,7 +27,7 @@
 /* Includes ------------------------------------------------------------------*/
 #include "stm32l4s5i_iot01.h"   
 /* Include Magnetometer component driver */
-#include "../Components/lis3mdl/lis3mdl.h"  
+#include "BSP/Components/lis3mdl/lis3mdl.h"
    
 /** @addtogroup BSP
   * @{
