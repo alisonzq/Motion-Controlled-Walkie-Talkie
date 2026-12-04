@@ -2,19 +2,13 @@
  * wifi_link.c
  *
  * Audio link between the two walkie-talkie boards over Wi-Fi (UDP).
- * See wifi_link.h for how to use it.
  *
  * Sockets on the Wi-Fi module:
  *   socket 0 : UDP client, sends to PEER_IP:PEER_PORT, from local port WIFI_LINK_TX_LOCAL_PORT
  *   socket 1 : UDP server, receives on UDP_PORT
  *
- * Stopping the UDP server takes ~500 ms in the module, which would delay every switch to TX.
- * So the server stays open the whole time: switching to TX only opens the client, and packets
- * that arrive while we talk are thrown away (flushed) when we switch back to RX.
- * If the module refuses both sockets at once, we fall back to stopping the server first.
- *
- * Note: es_wifi.c has two local fixes that UDP depends on (remote IP/port for UDP clients,
- * P5=1 for UDP servers). Keep them if the driver files are replaced.
+ * es_wifi.c has two local fixes that UDP depends on (remote IP/port for UDP clients,
+ * P5=1 for UDP servers).
  */
 #include "wifi_link.h"
 #include "wifi.h"
@@ -115,7 +109,8 @@ WifiLinkStatus wifi_link_init(void)
   return open_rx(); // start listening
 }
 
-// Switch between RX and TX (takes a few ms; call when the button changes state).
+//Switch between RX and TX (takes a few ms; call when the button changes state).
+//Stopping the UDP server takes 500 ms in the module, which would delay every switch to TX. So the server stays open the whole time
 WifiLinkStatus wifi_link_set_mode(WifiLinkMode new_mode)
 {
   WifiLinkStatus s = WIFI_LINK_OK;
@@ -189,8 +184,7 @@ int wifi_link_send_frame(const int16_t *samples)
   return 1;
 }
 
-/* RX mode only: wait up to timeout_ms for one frame. Returns 1 and fills samples
-   (WIFI_LINK_FRAME_SAMPLES values) if a frame arrived, 0 otherwise.*/
+// RX mode only: wait up to timeout_ms for one frame. Returns 1 and fills samples if a frame arrived, 0 otherwise.
 int wifi_link_poll(int16_t *samples, uint32_t timeout_ms)
 {
   uint16_t rx_len = 0;
@@ -256,7 +250,7 @@ void wifi_link_reset_stats(void)
   memset(&stats, 0, sizeof stats);
 }
 
-//This board's IP address (valid after wifi_link_init)
+//This board's IP address
 void wifi_link_get_ip(uint8_t ip[4])
 {
   memcpy(ip, my_ip, sizeof my_ip);

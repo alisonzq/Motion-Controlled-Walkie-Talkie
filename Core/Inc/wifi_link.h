@@ -3,15 +3,10 @@
  *
  * Audio link between the two walkie-talkie boards over Wi-Fi (UDP).
  *
- * The rest of the project only deals with frames of WIFI_LINK_FRAME_SAMPLES
- * 16-bit samples. Packets, sequence numbers, loss counting and the Wi-Fi
- * module itself stay inside wifi_link.c.
- *
  * Settings (hotspot, password, PEER_IP, UDP_PORT, PEER_PORT) come from wifi_secrets.h.
  *
  * The link is half-duplex like the walkie-talkie: it is either in RX mode
  * (listening on UDP_PORT) or in TX mode (sending to PEER_IP on PEER_PORT).
- * Call wifi_link_set_mode() when the button changes state.
  *
  * Do NOT call these functions from an interrupt: they talk to the Wi-Fi
  * module over SPI and can block for several milliseconds.

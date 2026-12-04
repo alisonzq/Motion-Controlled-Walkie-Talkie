@@ -436,9 +436,9 @@ int main(void)
     if (HAL_GetTick() - last_report >= 1000) {
       int tx = (wifi_link_get_mode() == WIFI_LINK_MODE_TX);
       wifi_link_get_stats(&st);
-      snprintf(msg, sizeof msg, "%s %lu/s  sent %lu (err %lu)  rx %lu  lost %lu  bad %lu  flushed %lu\r\n",
+      snprintf(msg, sizeof msg, "%s %lu/s  sent %lu (err %lu)  rx %lu  lost %lu  bad %lu  flushed %lu overhead %lu\r\n",
                tx ? "TX" : "RX", tx ? st.sent - prev.sent : st.received - prev.received,
-               st.sent, st.send_errors, st.received, st.lost, st.bad, st.flushed);
+               st.sent, st.send_errors, st.received, st.lost, st.bad, st.flushed, st.overheard;
       log_uart(msg);
       prev = st;
       last_report += 1000;
