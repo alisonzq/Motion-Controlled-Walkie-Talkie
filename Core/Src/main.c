@@ -358,6 +358,8 @@ int main(void)
 
   WifiLinkMode want = WIFI_LINK_MODE_RX; // the mode we should be in
   uint32_t retry_at = HAL_GetTick(); // when to retry a mode switch that failed
+  uint32_t last_report = HAL_GetTick(); // when the Wi-Fi stats line was last printed
+  WifiLinkStats st, prev = {0};
 
   log_uart("Ready: press the blue button to talk, press again to listen\r\n");
 
@@ -428,6 +430,18 @@ int main(void)
       }
     } else if (wifi_link_poll(rx_frame, 5)) { // 1 = a frame arrived
       audio_play_frame(rx_frame);
+    }
+
+    // 3. Wi-Fi stats once per second
+    if (HAL_GetTick() - last_report >= 1000) {
+      int tx = (wifi_link_get_mode() == WIFI_LINK_MODE_TX);
+      wifi_link_get_stats(&st);
+      snprintf(msg, sizeof msg, "%s %lu/s  sent %lu (err %lu)  rx %lu  lost %lu  bad %lu  flushed %lu\r\n",
+               tx ? "TX" : "RX", tx ? st.sent - prev.sent : st.received - prev.received,
+               st.sent, st.send_errors, st.received, st.lost, st.bad, st.flushed);
+      log_uart(msg);
+      prev = st;
+      last_report += 1000;
     }
 
 
